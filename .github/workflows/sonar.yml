@@ -1,0 +1,48 @@
+name: Tests and SonarCloud
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Kotlin compiler
+        run: |
+          version=2.1.21
+          compiler_dir="$RUNNER_TEMP/kotlin"
+          mkdir -p "$compiler_dir"
+          curl -fsSL --retry 2 -o "$compiler_dir/compiler.zip" \
+            "https://github.com/JetBrains/kotlin/releases/download/v$version/kotlin-compiler-$version.zip"
+          unzip -q "$compiler_dir/compiler.zip" -d "$compiler_dir"
+          echo "$compiler_dir/kotlinc/bin" >> "$GITHUB_PATH"
+
+      - name: Build, test and collect coverage
+        run: ./build.sh && ./coverage.sh
+
+      - name: Analyze in SonarCloud
+        if: >-
+          vars.SONAR_ORGANIZATION != '' && vars.SONAR_PROJECT_KEY != '' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: SonarSource/sonarqube-scan-action@v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.qualitygate.wait=true
