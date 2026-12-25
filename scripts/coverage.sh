@@ -15,7 +15,7 @@ trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$stage/classes"
 
 # Все процессы тестов дописывают данные в один отчёт; агент инструментирует только код проекта.
-LAB_JACOCO_AGENT_OPTION="-javaagent:$agent=destfile=$stage/jacoco.exec,includes=lab1.*" ./scripts/test.sh
+LAB_JACOCO_AGENT_OPTION="-javaagent:$agent=destfile=$stage/jacoco.exec,includes=lab1.*" bash ./scripts/test.sh
 
 # JaCoCo сверяет классы с тем же JAR, который выполнялся при тестировании.
 app_jar="$PWD/out/app.jar"
@@ -24,7 +24,7 @@ app_jar="$PWD/out/app.jar"
   jar xf "$app_jar" lab1
 )
 java -jar "$cli" report "$stage/jacoco.exec" \
-  --classfiles "$stage/classes" --sourcefiles src --xml "$stage/jacoco.xml"
+  --classfiles "$stage/classes" --sourcefiles src/main/kotlin --xml "$stage/jacoco.xml"
 
 mkdir -p out/coverage
 rm -rf -- out/coverage/classes

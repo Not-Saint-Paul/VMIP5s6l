@@ -10,4 +10,12 @@
 | [sonarcloudIntegration.md](sonarcloudIntegration.md) | Актуальный порядок подключения SonarCloud |
 | [refactoringResult.md](refactoringResult.md) | Что сделано в лабораторной №4 и как оформить pull request |
 
-[Сборка и запуск проекта](../README.md)
+## Сборка и запуск
+
+Из корня проекта запустите следующие команды. Покрытие записывается в `out/coverage/jacoco.xml`.
+
+```bash
+bash scripts/coverage.sh
+bash scripts/init-db.sh
+bash scripts/run.sh --help
+```

@@ -43,3 +43,8 @@ bin/
 
 ### Mac OS ###
 .DS_Store
+/.scannerwork/
+/data/
+*.mv.db
+*.trace.db
+*.lock.db

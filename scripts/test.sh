@@ -14,29 +14,32 @@ if (( $# > 1 )); then
 fi
 
 junit_jar=lib/junit-platform-console-standalone-1.12.2.jar
+h2_jar=lib/h2-2.4.240.jar
 if [[ ! -f "$junit_jar" ]]; then
   printf 'Не найден файл зависимости: %s\n' "$junit_jar" >&2
   exit 1
 fi
 
-./scripts/build.sh
+bash ./scripts/build.sh
 java_options=()
 if [[ -n "${LAB_JACOCO_AGENT_OPTION:-}" ]]; then
   java_options+=("$LAB_JACOCO_AGENT_OPTION")
 fi
 
-if rg_available="$(command -v rg)"; then
-  search_imports=("$rg_available")
-else
-  search_imports=(grep -rE)
-fi
 check_imports() {
-  local folder="$1"
+  local folder="src/main/kotlin/$1"
   local forbidden="$2"
-  if "${search_imports[@]}" "^import ($forbidden)" "src/lab1/$folder"; then
-    printf 'FAIL: недопустимая зависимость в пакете %s\n' "$folder" >&2
+  local status=0
+  if [[ ! -d "$folder" ]]; then
+    printf 'FAIL: каталог слоя не найден: %s\n' "$folder" >&2
     exit 1
   fi
+  grep -rE --include='*.kt' "^[[:space:]]*import[[:space:]]+($forbidden)" "$folder" || status=$?
+  case "$status" in
+    0) printf 'FAIL: недопустимая зависимость в %s\n' "$folder" >&2; exit 1 ;;
+    1) ;;
+    *) printf 'FAIL: не удалось проверить импорты в %s\n' "$folder" >&2; exit "$status" ;;
+  esac
 }
 check_imports domain 'lab1\.(application|infrastructure|presentation)|java\.|kotlinx\.'
 check_imports application 'lab1\.(infrastructure|presentation)|java\.|kotlinx\.'
@@ -46,29 +49,47 @@ printf 'Правила зависимостей между слоями собл
 
 stage="$(mktemp -d out/.test.XXXXXX)"
 trap 'rm -rf -- "$stage"' EXIT
-kotlinc tests -jvm-target 11 -cp "out/app.jar:$junit_jar" -d "$stage/tests.jar"
+kotlinc tests -jvm-target 11 -cp "out/app.jar:$junit_jar:$h2_jar" -d "$stage/tests.jar"
 java "${java_options[@]}" -jar "$junit_jar" execute --disable-ansi-colors --disable-banner --details summary \
-  --class-path "out/app.jar:$stage/tests.jar" --scan-class-path "$stage/tests.jar" --fail-if-no-tests
+  --class-path "out/app.jar:$h2_jar:$stage/tests.jar" --scan-class-path "$stage/tests.jar" --fail-if-no-tests
 
 if [[ "$unit_only" == true ]]; then
   exit 0
 fi
 
+export LAB_DB_PATH="$PWD/$stage/access"
+bash ./scripts/init-db.sh
+
+sql_file="$stage/test-change.sql"
+apply_sql() {
+  printf '%s\n' "$2" > "$sql_file"
+  java -cp "$h2_jar" org.h2.tools.RunScript -url "jdbc:h2:file:$1" -user sa -script "$sql_file"
+}
+
 pass=0
 total=0
+expected_output() {
+  [[ ! -s "$stage/cli.err" ]] || return 1
+  case "$1" in
+    1) grep -q '^Использование:' "$stage/cli.out" ;;
+    7) [[ ! -s "$stage/cli.out" ]] || grep -q '^Использование:' "$stage/cli.out" ;;
+    *) [[ ! -s "$stage/cli.out" ]] ;;
+  esac
+}
+
 check() {
   local expected="$1"
   local description="$2"
   local actual=0
   shift 2
   total=$((total + 1))
-  java "${java_options[@]}" -jar out/app.jar "$@" >"$stage/cli.log" 2>&1 || actual=$?
-  if [[ "$actual" -eq "$expected" ]]; then
+  java "${java_options[@]}" -jar out/app.jar "$@" >"$stage/cli.out" 2>"$stage/cli.err" || actual=$?
+  if [[ "$actual" -eq "$expected" ]] && expected_output "$expected"; then
     printf 'OK   %s\n' "$description"
     pass=$((pass + 1))
   else
-    printf 'FAIL %s (ожидалось %s, получено %s)\n' "$description" "$expected" "$actual"
-    cat "$stage/cli.log"
+    printf 'FAIL %s (ожидалось %s, получено %s, проверка вывода)\n' "$description" "$expected" "$actual"
+    cat "$stage/cli.out" "$stage/cli.err"
   fi
 }
 
@@ -100,8 +121,29 @@ check 7 'формат проверяется до действия' "${alice[@]}
 check 4 'действие проверяется до логина' -l nobody -p wrong -a fly -r A -v 1
 check 2 'пароль проверяется до существования ресурса' -l alice -p wrong -a read -r X -v 1
 check 5 'права проверяются раньше лимита' "${bob[@]}" -a write -r A.B.C -v 11
-check 127 'неизвестная опция обрабатывается kotlinx-cli' --unknown
-check 127 'нецелый объём обрабатывается kotlinx-cli' "${alice[@]}" -a read -r A -v abc
+check 127 'неизвестная опция возвращает код 127 без вывода' --unknown
+check 127 'нецелый объём возвращает код 127 без вывода' "${alice[@]}" -a read -r A -v abc
+
+check 127 'повтор флага через второй псевдоним' "${alice[@]}" -l alice -a read -r A -v 1
+
+missing_database="$PWD/$stage/missing"
+LAB_DB_PATH="$missing_database" check 1 'справка доступна без базы данных' --help
+LAB_DB_PATH="$missing_database" check 7 'ошибка формата проверяется без базы' "${alice[@]}" -a read -r A..B -v 1
+LAB_DB_PATH="$missing_database" check 4 'неизвестное действие проверяется без базы' "${alice[@]}" -a fly -r A -v 1
+LAB_DB_PATH="$missing_database" check 9 'неинициализированная база даёт ошибку подключения' "${alice[@]}" -a read -r A -v 1
+if [[ -e "$missing_database.mv.db" ]]; then
+  printf 'FAIL: приложение создало базу при проверке доступа.\n' >&2
+  exit 1
+fi
+
+empty_database="$PWD/$stage/empty"
+apply_sql "$empty_database" 'CREATE TABLE probe (id INT);'
+LAB_DB_PATH="$empty_database" check 10 'база без схемы даёт ошибку SQL' "${alice[@]}" -a read -r A -v 1
+
+apply_sql "$LAB_DB_PATH" "UPDATE access_resource SET max_volume = 7 WHERE resource_path = 'A.B.C';"
+check 8 'лимит берётся из файла после изменения SQL' "${alice[@]}" -a read -r A.B.C -v 10
+bash ./scripts/init-db.sh
+check 8 'повторная инициализация сохраняет изменённый лимит' "${alice[@]}" -a read -r A.B.C -v 10
 
 printf '%s/%s проверок CLI прошло.\n' "$pass" "$total"
 [[ "$pass" -eq "$total" ]]

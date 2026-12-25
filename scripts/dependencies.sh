@@ -11,7 +11,7 @@ fetch_dependency() {
   directory="$(dirname "$destination")"
   mkdir -p "$directory"
   temporary="$(mktemp "$directory/.download.XXXXXX")"
-  if ! curl --fail --silent --show-error --location --retry 2 \
+  if ! curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location --retry 2 \
     "https://repo.maven.apache.org/maven2/$coordinates" -o "$temporary"; then
     rm -f -- "$temporary"
     return 1
