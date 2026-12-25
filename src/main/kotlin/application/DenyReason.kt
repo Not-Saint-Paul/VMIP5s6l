@@ -1,0 +1,5 @@
+package lab1.application
+
+enum class DenyReason {
+    BAD_FORMAT, UNKNOWN_ACTION, BAD_LOGIN, BAD_PASSWORD, NO_RESOURCE, NO_ACCESS, VOLUME_EXCEEDED
+}
